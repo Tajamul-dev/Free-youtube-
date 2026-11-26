@@ -46,6 +46,16 @@
 
   main { flex: 1; width: 100%; max-width: 1080px; margin: 0 auto; padding: 18px 20px 200px; }
   .status { font-size: 12.5px; color: var(--muted); margin: 4px 0 10px; min-height: 16px; }
+
+  /* Install banner */
+  #installBar {
+    display: none; align-items: center; gap: 10px; padding: 9px 14px;
+    background: rgba(255,0,51,.12); border-bottom: 1px solid rgba(255,0,51,.35);
+    font-size: 12.5px; color: var(--text);
+  }
+  #installBar.show { display: flex; }
+  #installBar button { margin-left: auto; background: var(--red); border: none; color: #fff; border-radius: 8px; padding: 6px 12px; font-weight: 600; }
+  #installBar .x { background: none; border: none; color: var(--muted); margin-left: 4px; }
   .section-title { font-size: 15px; font-weight: 700; margin: 10px 0 12px; }
 
   /* Song rows */
@@ -138,6 +148,11 @@
 </head>
 <body>
 <header>
+  <div id="installBar">
+    <span id="installMsg">📲 Install Taj Player to keep music playing while your screen is off</span>
+    <button id="installHow">How</button>
+    <button class="x" id="installX">✕</button>
+  </div>
   <div class="logo"><span class="mark">▶</span> Taj Player <small>music</small></div>
   <div class="searchbar">
     <input id="q" type="text" placeholder="Search songs, artists…" />
@@ -263,10 +278,13 @@ let player = null, playerReady = false, pendingId = null;
 let queue = [], qIndex = -1, current = null;
 let isSeeking = false;
 let stallCount = 0, mutedByPolicy = false, failCounts = {};
-let loadedId = null;
+let loadedId = null, pendingSeek = null, wasPlayingBeforeHide = false;
 
 function saveQueue() {
-  try { localStorage.setItem('fm_queue', JSON.stringify({ queue, qIndex })); } catch (e) {}
+  try {
+    const pos = (playerReady && current) ? Math.floor(player.getCurrentTime() || 0) : 0;
+    localStorage.setItem('fm_queue', JSON.stringify({ queue, qIndex, pos }));
+  } catch (e) {}
 }
 
 function buildPlayer() {
@@ -298,6 +316,9 @@ setInterval(() => {
   if (!player && window.YT && YT.Player && document.readyState === 'complete') buildPlayer();
 }, 1000);
 
+// Save playback position periodically (for close-and-reopen resume)
+setInterval(() => { if (current && playerReady) saveQueue(); }, 10000);
+
 // Watchdog: if a song is loaded (duration known) but never starts, kick it.
 setInterval(() => {
   if (!playerReady || !current) return;
@@ -318,7 +339,10 @@ setInterval(() => {
 
 function onState(e) {
   const S = YT.PlayerState;
-  if (e.data === S.PLAYING) { playBtn.textContent = '⏸'; setStatus(''); }
+  if (e.data === S.PLAYING) {
+    playBtn.textContent = '⏸'; setStatus('');
+    if (pendingSeek != null) { try { player.seekTo(pendingSeek, true); } catch (err) {} pendingSeek = null; }
+  }
   else if (e.data === S.PAUSED) playBtn.textContent = '▶';
   else if (e.data === S.ENDED) next();
   if (e.data === S.PLAYING && player.getDuration) {
@@ -512,7 +536,10 @@ document.getElementById('queueList').addEventListener('click', e => {
 playBtn.onclick = () => {
   if (mutedByPolicy) { player.unMute(); player.setVolume(100); mutedByPolicy = false; }
   if (!current) { if (lastView.length) playNow(lastView[0]); return; }
-  if (loadedId !== current.id) { playId(current.id); return; } // resumed-from-reload case
+  if (loadedId !== current.id) {
+    if (pendingSeek != null) { playId(current.id); return; } // position restored by onState
+    playId(current.id); return;
+  }
   player.getPlayerState() === YT.PlayerState.PLAYING ? player.pauseVideo() : player.playVideo();
 };
 document.getElementById('nextBtn').onclick = next;
@@ -612,6 +639,26 @@ if ('serviceWorker' in navigator && location.protocol === 'http:') {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
 
+// Install banner for phones that are running it as a plain tab
+(function () {
+  const bar = document.getElementById('installBar');
+  const isStandalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
+  const dismissed = localStorage.getItem('fm_install_dismiss') === '1';
+  const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  if (!isStandalone && !dismissed) {
+    document.getElementById('installMsg').textContent = isIOS
+      ? '📲 iPhone: add to Home Screen for lock-screen controls (Share → Add to Home Screen)'
+      : '📲 Install Taj Player to keep music playing while your screen is off';
+    bar.classList.add('show');
+  }
+  document.getElementById('installX').onclick = () => { bar.classList.remove('show'); localStorage.setItem('fm_install_dismiss', '1'); };
+  document.getElementById('installHow').onclick = () => {
+    alert(isIOS
+      ? 'iPhone/iPad:\n1. Safari → Share button\n2. “Add to Home Screen”\n3. Open from the home screen icon — you get lock-screen play/pause/next controls.\n\nNote: Apple pauses web audio the moment the screen locks — that is an iOS limitation. Tap play on the lock screen to resume; Taj Player auto-resumes when you unlock.'
+      : 'Android:\n1. Open the ⋮ menu in Chrome\n2. “Install app” / “Add to Home screen”\n3. Launch from the home screen — music keeps playing with the screen off/locked, with lock-screen controls.');
+  };
+})();
+
 // Seek bar
 const bar = document.getElementById('seekBar');
 function seekFromEvent(e) {
@@ -648,18 +695,33 @@ renderTabs();
 renderQueue();
 goHome();
 
-// Restore queue from a previous session (no autoplay — press ▶ to resume)
+// Restore queue + exact position from a previous session (no autoplay — press ▶ to resume)
 try {
   const sv = JSON.parse(localStorage.getItem('fm_queue') || 'null');
   if (sv && sv.queue && sv.queue.length) {
     queue = sv.queue;
     qIndex = Math.min(Math.max(0, sv.qIndex), queue.length - 1);
     current = queue[qIndex];
+    pendingSeek = (sv.pos && sv.pos > 2 && sv.pos < (current.dur || 1e9)) ? sv.pos : null;
     document.getElementById('npT').textContent = current.title;
-    document.getElementById('npS').textContent = current.author + ' — press ▶ to resume';
+    document.getElementById('npS').textContent = current.author + (pendingSeek != null ? ' — resume at ' + fmt(pendingSeek) : ' — press ▶ to resume');
     renderQueue();
   }
 } catch (e) {}
+
+// Auto-resume after phone lock / app switch: browsers pause audio when hidden;
+// the moment the page is visible again we resume automatically.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    wasPlayingBeforeHide = playerReady && !!current && player.getPlayerState() === 1;
+    saveQueue();
+  } else if (wasPlayingBeforeHide && playerReady && player.getPlayerState() === 2) {
+    player.playVideo();
+    wasPlayingBeforeHide = false;
+  }
+});
+window.addEventListener('pagehide', saveQueue);
+window.addEventListener('beforeunload', saveQueue);
 </script>
 </body>
 </html>
