@@ -1,0 +1,665 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Taj Player</title>
+<link rel="manifest" href="manifest.webmanifest" />
+<meta name="theme-color" content="#030303" />
+<link rel="icon" href="icon.svg" type="image/svg+xml" />
+<style>
+  :root {
+    --bg: #030303;
+    --panel: #0f0f0f;
+    --panel-2: #1c1c1e;
+    --border: #2a2a2e;
+    --text: #f1f1f1;
+    --muted: #9a9aa0;
+    --red: #ff0033;
+    --accent: #ff3355;
+    --radius: 12px;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+  body { min-height: 100vh; display: flex; flex-direction: column; }
+
+  header {
+    display: flex; align-items: center; gap: 18px; padding: 10px 18px;
+    position: sticky; top: 0; z-index: 20; background: rgba(3,3,3,.92); backdrop-filter: blur(10px);
+    border-bottom: 1px solid #1a1a1c;
+  }
+  .logo { display: flex; align-items: center; gap: 8px; font-weight: 700; font-size: 17px; white-space: nowrap; }
+  .logo .mark { background: var(--red); color: #fff; border-radius: 6px; padding: 2px 7px; font-size: 14px; font-weight: 800; }
+  .logo small { color: var(--muted); font-weight: 500; }
+  .searchbar { flex: 1; display: flex; max-width: 640px; }
+  .searchbar input {
+    flex: 1; background: var(--panel-2); border: 1px solid var(--border); border-right: 0;
+    color: var(--text); border-radius: 24px 0 0 24px; padding: 10px 18px; font-size: 14px; outline: none;
+  }
+  .searchbar input:focus { border-color: var(--accent); }
+  .searchbar button {
+    background: var(--panel-2); border: 1px solid var(--border); color: var(--text);
+    border-radius: 0 24px 24px 0; padding: 0 20px; cursor: pointer; font-size: 15px;
+  }
+  .searchbar button:hover { background: #2a2a2e; }
+  .badge { font-size: 11px; color: #9a9aa0; border: 1px solid var(--border); border-radius: 999px; padding: 4px 10px; white-space: nowrap; }
+
+  main { flex: 1; width: 100%; max-width: 1080px; margin: 0 auto; padding: 18px 20px 200px; }
+  .status { font-size: 12.5px; color: var(--muted); margin: 4px 0 10px; min-height: 16px; }
+  .section-title { font-size: 15px; font-weight: 700; margin: 10px 0 12px; }
+
+  /* Song rows */
+  .rows { display: flex; flex-direction: column; gap: 4px; }
+  .row {
+    display: flex; align-items: center; gap: 14px; padding: 8px 10px; border-radius: 10px; cursor: pointer;
+    border: 1px solid transparent;
+  }
+  .row:hover { background: var(--panel-2); }
+  .row.current { background: rgba(255,51,85,.12); border-color: rgba(255,51,85,.4); }
+  .row img { width: 64px; height: 40px; object-fit: cover; border-radius: 6px; flex-shrink: 0; background: #222; }
+  .row .meta { min-width: 0; flex: 1; }
+  .row .t { font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .s { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .dur { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+  .row .qadd { background: none; border: none; color: var(--muted); font-size: 15px; cursor: pointer; padding: 6px; }
+  .row .qadd:hover { color: var(--text); }
+
+  .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; }
+  .tile { cursor: pointer; }
+  .tile img { width: 100%; aspect-ratio: 16/9; object-fit: cover; border-radius: 10px; background: #222; display: block; }
+  .tile .t { font-size: 13px; font-weight: 500; margin-top: 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tile .s { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .tabs { display: flex; gap: 8px; margin-bottom: 14px; }
+  .tab { background: var(--panel-2); border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 7px 14px; font-size: 13px; cursor: pointer; }
+  .tab.active { background: #fff; color: #000; border-color: #fff; font-weight: 600; }
+
+  .spinner { display: inline-block; width: 14px; height: 14px; border: 2px solid var(--muted); border-top-color: #fff; border-radius: 50%; animation: spin .8s linear infinite; vertical-align: -2px; margin-right: 8px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ---------- Player bar ---------- */
+  .player {
+    position: fixed; bottom: 0; left: 0; right: 0; z-index: 30;
+    background: var(--panel); border-top: 1px solid #1f1f23;
+    display: flex; align-items: center; gap: 16px; padding: 0 16px; height: 72px;
+  }
+  .player .art { position: relative; width: 96px; height: 54px; border-radius: 8px; overflow: hidden; background: #000; flex-shrink: 0; cursor: pointer; }
+  .player .art iframe { width: 200px; height: 112px; border: 0; position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%) scale(2.08); pointer-events: none; }
+  .np { min-width: 0; width: 240px; }
+  .np .t { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .np .s { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .center { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; max-width: 700px; margin: 0 auto; }
+  .ctr { display: flex; align-items: center; gap: 14px; }
+  .cbtn { background: none; border: none; color: var(--text); font-size: 17px; cursor: pointer; padding: 4px 6px; opacity: .9; }
+  .cbtn:hover { opacity: 1; }
+  .cbtn:disabled { opacity: .3; cursor: default; }
+  .cbtn.main { width: 40px; height: 40px; border-radius: 50%; background: #fff; color: #000; font-size: 15px; display: flex; align-items: center; justify-content: center; }
+  .seek { display: flex; align-items: center; gap: 10px; width: 100%; }
+  .seek .time { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; width: 42px; }
+  .seek .bar { flex: 1; height: 4px; background: #3a3a3e; border-radius: 2px; cursor: pointer; position: relative; }
+  .seek .bar .fill { position: absolute; inset: 0 auto 0 0; width: 0%; background: var(--red); border-radius: 2px; }
+  .seek .bar .knob { position: absolute; top: 50%; width: 12px; height: 12px; border-radius: 50%; background: var(--red); transform: translate(-50%,-50%); opacity: 0; transition: opacity .1s; }
+  .seek .bar:hover .knob { opacity: 1; }
+  .right { display: flex; align-items: center; gap: 10px; width: 280px; justify-content: flex-end; }
+
+  /* Sleep timer menu */
+  #sleepMenu {
+    position: fixed; bottom: 84px; right: 16px; z-index: 40; display: none;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px;
+    box-shadow: 0 8px 30px rgba(0,0,0,.6); width: 210px;
+  }
+  #sleepMenu.open { display: block; }
+  #sleepMenu .opt { display: block; width: 100%; text-align: left; background: none; border: none; color: var(--text); padding: 8px 10px; border-radius: 8px; cursor: pointer; font-size: 13.5px; }
+  #sleepMenu .opt:hover { background: var(--panel-2); }
+  #sleepMenu .opt.on { color: var(--red); font-weight: 600; }
+  #sleepMenu .row2 { display: flex; gap: 6px; margin-top: 8px; }
+  #sleepMenu input { flex: 1; min-width: 0; background: var(--panel-2); border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 7px 10px; font-size: 13px; outline: none; }
+  .queue-btn { background: none; border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 6px 10px; font-size: 12px; cursor: pointer; }
+  .queue-btn:hover { border-color: var(--accent); }
+
+  /* Queue drawer */
+  .drawer {
+    position: fixed; right: 0; top: 0; bottom: 72px; width: 320px; z-index: 25;
+    background: var(--panel); border-left: 1px solid var(--border); transform: translateX(100%);
+    transition: transform .2s ease; display: flex; flex-direction: column;
+  }
+  .drawer.open { transform: translateX(0); }
+  .drawer h3 { margin: 0; padding: 14px 16px; font-size: 14px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
+  .drawer .list { flex: 1; overflow-y: auto; padding: 8px; }
+  .drawer .row img { width: 52px; height: 32px; }
+
+  @media (max-width: 860px) {
+    .badge, .np { display: none; }
+    .right { width: auto; }
+    .queue-btn { padding: 6px 8px; font-size: 11px; }
+    .player .art { width: 72px; height: 44px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="logo"><span class="mark">▶</span> Taj Player <small>music</small></div>
+  <div class="searchbar">
+    <input id="q" type="text" placeholder="Search songs, artists…" />
+    <button id="searchBtn" title="Search">🔍</button>
+  </div>
+  <div class="badge">✓ no login · ✓ free</div>
+</header>
+
+<main>
+  <div class="status" id="status"></div>
+  <div class="tabs" id="tabs"></div>
+  <div id="content"></div>
+</main>
+
+<!-- Queue drawer -->
+<div class="drawer" id="drawer">
+  <h3>Queue <button class="cbtn" id="closeDrawer" style="font-size:14px;">✕</button></h3>
+  <div class="list rows" id="queueList"></div>
+</div>
+
+<!-- Sleep timer menu -->
+<div id="sleepMenu">
+  <button class="opt" data-min="15">15 minutes</button>
+  <button class="opt" data-min="30">30 minutes</button>
+  <button class="opt" data-min="45">45 minutes</button>
+  <button class="opt" data-min="60">1 hour</button>
+  <button class="opt" data-min="120">2 hours</button>
+  <div class="row2">
+    <input id="sleepCustom" type="number" min="1" max="600" placeholder="min" />
+    <button class="opt" id="sleepSet" style="width:auto;background:var(--panel-2);border:1px solid var(--border);">Set</button>
+  </div>
+  <button class="opt" id="sleepCancel" style="color:var(--muted);">✕ Cancel timer</button>
+</div>
+
+<!-- Player -->
+<div class="player">
+  <div class="art" id="artBox" title="Click to show/hide video"></div>
+  <div class="np">
+    <div class="t" id="npT">Nothing playing</div>
+    <div class="s" id="npS">Search a song to start</div>
+  </div>
+  <div class="center">
+    <div class="ctr">
+      <button class="cbtn" id="prevBtn" title="Previous">⏮</button>
+      <button class="cbtn main" id="playBtn" title="Play/Pause">▶</button>
+      <button class="cbtn" id="nextBtn" title="Next">⏭</button>
+      <button class="cbtn" id="shuffleBtn" title="Shuffle">🔀</button>
+    </div>
+    <div class="seek">
+      <span class="time" id="tCur">0:00</span>
+      <div class="bar" id="seekBar"><div class="fill" id="seekFill"></div><div class="knob" id="seekKnob" style="left:0%"></div></div>
+      <span class="time" id="tDur">0:00</span>
+    </div>
+  </div>
+  <div class="right">
+    <button class="queue-btn" id="sleepBtn">⏱ Sleep</button>
+    <button class="queue-btn" id="queueBtn">☰ Queue (<span id="qCount">0</span>)</button>
+  </div>
+</div>
+
+<script>
+/* Bootstrap: define the YT callback BEFORE the API script loads, so it can never race us. */
+window.__ytApiReady = false;
+window.onYouTubeIframeAPIReady = function () {
+  window.__ytApiReady = true;
+  if (window.__fmBuild) window.__fmBuild();
+};
+</script>
+<script src="https://www.youtube.com/iframe_api"></script>
+<script>
+/* ================= Taj Player — YouTube Music replacement =================
+   Search: Piped API mirrors (open, keyless, CORS)
+   Playback: official YouTube IFrame Player API (keyless, full JS control) */
+
+// ---------- Piped search (mirrors with fallback) ----------
+const PIPED = [
+  'https://api.piped.private.coffee',   // verified working
+  'https://pipedapi.ducks.party',       // verified working
+  'https://pipedapi.kavin.rocks',
+  'https://pipedapi.adminforge.de',
+  'https://pipedapi.reallyaweso.me',
+];
+
+async function piped(path) {
+  let lastErr;
+  for (const base of PIPED) {
+    const ctrl = new AbortController();
+    const t = setTimeout(() => ctrl.abort(), 8000);
+    try {
+      const r = await fetch(base + path, { signal: ctrl.signal });
+      clearTimeout(t);
+      if (r.ok) {
+        const j = await r.json();
+        return j; // works for /search and /trending
+      }
+      lastErr = new Error('HTTP ' + r.status);
+    } catch (e) { clearTimeout(t); lastErr = e; }
+  }
+  throw lastErr || new Error('all mirrors failed');
+}
+
+function normItems(j) {
+  const items = Array.isArray(j) ? j : (j.items || []);
+  return items
+    .filter(i => i.type === 'stream' || i.url?.includes('watch?v='))
+    .map(i => {
+      const id = (i.url.split('v=')[1] || '').split('&')[0];
+      return {
+        id,
+        title: i.title,
+        author: i.uploaderName || i.uploader,
+        thumb: id && id.length === 11 ? 'https://i.ytimg.com/vi/' + id + ('/m' + 'qdefault.jpg') : i.thumbnail,
+        thumb2: i.thumbnail,
+        dur: i.duration,
+        views: i.views,
+      };
+    })
+    .filter(s => s.id && s.id.length === 11);
+}
+
+// ---------- Player ----------
+let player = null, playerReady = false, pendingId = null;
+let queue = [], qIndex = -1, current = null;
+let isSeeking = false;
+let stallCount = 0, mutedByPolicy = false, failCounts = {};
+let loadedId = null;
+
+function saveQueue() {
+  try { localStorage.setItem('fm_queue', JSON.stringify({ queue, qIndex })); } catch (e) {}
+}
+
+function buildPlayer() {
+  if (player) return;
+  player = new YT.Player('artBox', {
+    host: 'https://www.youtube-nocookie.com',
+    playerVars: { autoplay: 1, playsinline: 1, rel: 0 },
+    events: {
+      onReady: () => {
+        playerReady = true;
+        if (pendingId) playId(pendingId);
+      },
+      onStateChange: onState,
+      onError: (e) => {
+        // 2=bad id, 5=html5 error, 100=removed, 101/150=embedding disabled
+        if (!current) return;
+        failCounts[current.id] = (failCounts[current.id] || 0) + 1;
+        setStatus('⚠ “' + current.title.slice(0, 40) + '” can\'t be embedded (code ' + e.data + ') — skipping…');
+        if (failCounts[current.id] < 2) setTimeout(() => { if (current && failCounts[current.id]) next(); }, 1200);
+      },
+    },
+  });
+}
+window.__fmBuild = buildPlayer;
+
+// Safety net: if the API never reported ready, poll for it.
+setInterval(() => {
+  if (!player && window.__ytApiReady) buildPlayer();
+  if (!player && window.YT && YT.Player && document.readyState === 'complete') buildPlayer();
+}, 1000);
+
+// Watchdog: if a song is loaded (duration known) but never starts, kick it.
+setInterval(() => {
+  if (!playerReady || !current) return;
+  const s = player.getPlayerState();
+  if (s === -1 && player.getDuration() > 0) {
+    stallCount++;
+    if (stallCount === 4) {
+      player.playVideo();
+      setTimeout(() => {
+        if (player.getPlayerState() === -1) {
+          player.mute(); player.playVideo(); mutedByPolicy = true;
+          document.getElementById('npS').textContent = '🔇 started muted (browser policy) — click ▶ to unmute';
+        }
+      }, 1500);
+    }
+  } else stallCount = 0;
+}, 1000);
+
+function onState(e) {
+  const S = YT.PlayerState;
+  if (e.data === S.PLAYING) { playBtn.textContent = '⏸'; setStatus(''); }
+  else if (e.data === S.PAUSED) playBtn.textContent = '▶';
+  else if (e.data === S.ENDED) next();
+  if (e.data === S.PLAYING && player.getDuration) {
+    document.getElementById('tDur').textContent = fmt(player.getDuration());
+  }
+}
+
+function playId(id) {
+  loadedId = id;
+  if (!playerReady) { pendingId = id; return; }
+  player.loadVideoById(id);
+}
+
+function fmt(s) {
+  s = Math.max(0, Math.floor(s || 0));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
+  return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0');
+}
+
+// ---------- Queue ----------
+function playNow(song) {
+  if (qIndex >= 0 && queue[qIndex] && queue[qIndex].id === song.id) { playId(song.id); return; }
+  queue.splice(qIndex + 1, 0, song);
+  qIndex++;
+  loadCurrent();
+}
+
+function loadCurrent() {
+  current = queue[qIndex];
+  if (!current) return;
+  document.getElementById('npT').textContent = current.title;
+  document.getElementById('npS').textContent = current.author;
+  document.title = '▶ ' + current.title + ' — Taj Player';
+  updateMediaSession();
+  keepAlive();
+  playId(current.id);
+  saveQueue();
+  renderQueue();
+  renderResults(lastView, lastLabel); // refresh highlight
+}
+
+function next() {
+  if (qIndex < queue.length - 1) { qIndex++; loadCurrent(); }
+  else if (queue.length) { qIndex = 0; loadCurrent(); } // loop
+}
+function prev() {
+  if (player && player.getCurrentTime && player.getCurrentTime() > 3) { player.seekTo(0, true); return; }
+  if (qIndex > 0) { qIndex--; loadCurrent(); }
+}
+
+function renderQueue() {
+  saveQueue();
+  const el = document.getElementById('queueList');
+  document.getElementById('qCount').textContent = queue.length;
+  el.innerHTML = queue.map((s, i) => `
+    <div class="row ${i === qIndex ? 'current' : ''}" data-i="${i}">
+      <img src="${s.thumb}" data-src2="${s.thumb2 || ''}" loading="lazy" />
+      <div class="meta"><div class="t">${esc(s.title)}</div><div class="s">${esc(s.author)}</div></div>
+      <div class="dur">${s.dur ? fmt(s.dur) : ''}</div>
+      <button class="qadd rm" data-i="${i}" title="Remove">✕</button>
+    </div>`).join('') || '<div style="color:var(--muted);font-size:13px;padding:12px;">Queue is empty</div>';
+}
+
+// ---------- Rendering ----------
+function esc(s) { const d = document.createElement('div'); d.textContent = s || ''; return d.innerHTML; }
+function setStatus(html) { document.getElementById('status').innerHTML = html || ''; }
+
+let lastView = [];
+let lastLabel = 'Home';
+
+function renderResults(songs, label) {
+  lastView = songs; lastLabel = label;
+  const c = document.getElementById('content');
+  c.innerHTML = `<div class="section-title">${esc(label)}</div><div class="rows" id="rowsBox"></div>`;
+  const box = document.getElementById('rowsBox');
+  box.innerHTML = songs.map((s, i) => `
+    <div class="row ${current && current.id === s.id ? 'current' : ''}" data-i="${i}">
+      <img src="${s.thumb}" data-src2="${s.thumb2 || ''}" loading="lazy" />
+      <div class="meta"><div class="t">${esc(s.title)}</div><div class="s">${esc(s.author)} · ${s.views ? Math.round(s.views / 1000) + 'K views' : ''}</div></div>
+      <div class="dur">${s.dur ? fmt(s.dur) : ''}</div>
+      <button class="qadd add" data-i="${i}" title="Add to queue">＋</button>
+    </div>`).join('') || '<div style="color:var(--muted);padding:20px 0;">No results.</div>';
+}
+
+function renderTiles(songs, label) {
+  lastView = songs; lastLabel = label;
+  document.getElementById('content').innerHTML = `
+    <div class="section-title">${esc(label)}</div>
+    <div class="grid">${songs.map((s, i) => `
+      <div class="tile" data-i="${i}">
+        <img src="${s.thumb}" data-src2="${s.thumb2 || ''}" loading="lazy" />
+        <div class="t">${esc(s.title)}</div>
+        <div class="s">${esc(s.author)}</div>
+      </div>`).join('')}</div>`;
+}
+
+// ---------- Views / tabs ----------
+const TABS = ['Home', 'Search'];
+let activeTab = 'Home';
+
+async function goHome() {
+  activeTab = 'Home';
+  renderTabs();
+  setStatus('<span class="spinner"></span>Loading music…');
+  try {
+    const j = await piped('/search?q=' + encodeURIComponent('top music hits this week') + '&filter=music_songs');
+    const songs = normItems(j);
+    setStatus('');
+    if (songs.length) { renderResults(songs.slice(0, 30), 'Top music hits — tap any song to play'); return; }
+    // fallback to trending
+    const t = normItems(await piped('/trending?region=US'));
+    setStatus('');
+    if (t.length) renderTiles(t.slice(0, 24), 'Trending');
+  } catch (e) {
+    setStatus('⚠ Search backend unreachable right now — you can still paste a YouTube link below.');
+    showPasteBox();
+  }
+}
+
+async function doSearch(q) {
+  activeTab = 'Search';
+  renderTabs();
+  setStatus('<span class="spinner"></span>Searching “' + esc(q) + '”…');
+  try {
+    const j = await piped('/search?q=' + encodeURIComponent(q) + '&filter=music_songs');
+    const songs = normItems(j);
+    setStatus(songs.length ? '' : 'No song results — try different words, or paste a YouTube link.');
+    if (songs.length) renderResults(songs, 'Songs matching “' + q + '”');
+    else showPasteBox();
+  } catch (e) {
+    setStatus('⚠ All search mirrors failed (they can be rate-limited). Paste a YouTube link instead:');
+    showPasteBox();
+  }
+}
+
+function showPasteBox() {
+  const c = document.getElementById('content');
+  c.innerHTML = `
+    <div class="section-title">Paste a YouTube link or video ID</div>
+    <div style="display:flex;gap:8px;max-width:560px;">
+      <input id="pasteIn" style="flex:1;background:var(--panel-2);border:1px solid var(--border);color:var(--text);border-radius:10px;padding:10px 14px;font-size:14px;outline:none;" placeholder="https://www.youtube.com/watch?v=…" />
+      <button class="tab" id="pasteGo" style="background:#fff;color:#000;border-color:#fff;font-weight:600;">Play</button>
+    </div>`;
+  document.getElementById('pasteGo').onclick = () => pastePlay(document.getElementById('pasteIn').value);
+  document.getElementById('pasteIn').addEventListener('keydown', e => { if (e.key === 'Enter') pastePlay(e.target.value); });
+}
+
+function pastePlay(v) {
+  const m = (v || '').match(/[?&]v=([\w-]{11})/) || v.match(/youtu\.be\/([\w-]{11})/) || v.match(/^([\w-]{11})$/);
+  if (!m) { alert('No video ID found.'); return; }
+  const id = m[1];
+  const song = { id, title: 'YouTube video ' + id, author: 'Pasted link', thumb: 'https://i.ytimg.com/vi/' + id + ('/m' + 'qdefault.jpg'), dur: 0 };
+  playNow(song);
+}
+
+function renderTabs() {
+  const t = document.getElementById('tabs');
+  t.innerHTML = TABS.map(x => `<button class="tab ${activeTab === x ? 'active' : ''}" data-tab="${x}">${x}</button>`).join('');
+  t.querySelectorAll('.tab').forEach(b => b.onclick = () => {
+    if (b.dataset.tab === 'Home') goHome();
+    else { activeTab = 'Search'; renderTabs(); document.getElementById('q').focus(); setStatus('Type above to search, or paste a link.'); showPasteBox(); }
+  });
+}
+
+// ---------- Events ----------
+const playBtn = document.getElementById('playBtn');
+document.getElementById('searchBtn').onclick = () => {
+  const q = document.getElementById('q').value.trim();
+  if (q) doSearch(q);
+};
+document.getElementById('q').addEventListener('keydown', e => {
+  if (e.key === 'Enter') document.getElementById('searchBtn').click();
+});
+
+document.getElementById('content').addEventListener('click', e => {
+  const add = e.target.closest('.add');
+  if (add) { const s = lastView[+add.dataset.i]; queue.push(s); renderQueue(); return; }
+  const rm = e.target.closest('.rm');
+  if (rm) { const i = +rm.dataset.i; if (i === qIndex) { player?.pauseVideo?.(); queue.splice(i, 1); qIndex = Math.min(qIndex, queue.length - 1); renderQueue(); } else { queue.splice(i, 1); if (i < qIndex) qIndex--; renderQueue(); } return; }
+  const row = e.target.closest('.row, .tile');
+  if (row) playNow(lastView[+row.dataset.i]);
+});
+
+document.getElementById('queueList').addEventListener('click', e => {
+  const rm = e.target.closest('.rm');
+  if (rm) { const i = +rm.dataset.i; if (i === qIndex) { player?.pauseVideo?.(); queue.splice(i, 1); qIndex = Math.min(qIndex, queue.length - 1); renderQueue(); } else { queue.splice(i, 1); if (i < qIndex) qIndex--; renderQueue(); } return; }
+  const row = e.target.closest('.row');
+  if (row) { qIndex = +row.dataset.i; loadCurrent(); }
+});
+
+playBtn.onclick = () => {
+  if (mutedByPolicy) { player.unMute(); player.setVolume(100); mutedByPolicy = false; }
+  if (!current) { if (lastView.length) playNow(lastView[0]); return; }
+  if (loadedId !== current.id) { playId(current.id); return; } // resumed-from-reload case
+  player.getPlayerState() === YT.PlayerState.PLAYING ? player.pauseVideo() : player.playVideo();
+};
+document.getElementById('nextBtn').onclick = next;
+document.getElementById('prevBtn').onclick = prev;
+document.getElementById('shuffleBtn').onclick = () => {
+  if (queue.length < 2) return;
+  const cur = queue[qIndex];
+  const rest = queue.filter((_, i) => i !== qIndex);
+  for (let i = rest.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [rest[i], rest[j]] = [rest[j], rest[i]]; }
+  queue = [cur, ...rest]; qIndex = 0; renderQueue();
+};
+
+const drawer = document.getElementById('drawer');
+document.getElementById('queueBtn').onclick = () => drawer.classList.toggle('open');
+document.getElementById('closeDrawer').onclick = () => drawer.classList.remove('open');
+
+// ---------- Sleep timer ----------
+const sleepMenu = document.getElementById('sleepMenu');
+const sleepBtn = document.getElementById('sleepBtn');
+let sleepUntil = 0, sleepTick = null;
+
+function fmtCountdown(ms) {
+  const s = Math.max(0, Math.ceil(ms / 1000));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60;
+  return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0');
+}
+function setSleep(mins) {
+  sleepUntil = Date.now() + mins * 60000;
+  sleepMenu.classList.remove('open');
+  clearInterval(sleepTick);
+  sleepTick = setInterval(() => {
+    const left = sleepUntil - Date.now();
+    if (left <= 0) {
+      clearInterval(sleepTick); sleepTick = null; sleepUntil = 0;
+      if (player && playerReady) player.pauseVideo();
+      sleepBtn.textContent = '⏱ Sleep';
+      setStatus('😴 Sleep timer ended — playback paused.');
+      sleepMenu.querySelectorAll('.opt.on').forEach(o => o.classList.remove('on'));
+      return;
+    }
+    sleepBtn.textContent = '⏱ ' + fmtCountdown(left);
+  }, 500);
+}
+function clearSleep() {
+  clearInterval(sleepTick); sleepTick = null; sleepUntil = 0;
+  sleepBtn.textContent = '⏱ Sleep';
+  sleepMenu.querySelectorAll('.opt.on').forEach(o => o.classList.remove('on'));
+}
+sleepBtn.addEventListener('click', () => sleepMenu.classList.toggle('open'));
+sleepMenu.querySelectorAll('.opt[data-min]').forEach(b => b.addEventListener('click', () => {
+  sleepMenu.querySelectorAll('.opt.on').forEach(o => o.classList.remove('on'));
+  b.classList.add('on');
+  setSleep(+b.dataset.min);
+}));
+document.getElementById('sleepSet').addEventListener('click', () => {
+  const v = +document.getElementById('sleepCustom').value;
+  if (v > 0) setSleep(v);
+});
+document.getElementById('sleepCancel').addEventListener('click', () => { clearSleep(); sleepMenu.classList.remove('open'); });
+document.addEventListener('click', e => { if (!sleepMenu.contains(e.target) && e.target !== sleepBtn) sleepMenu.classList.remove('open'); });
+
+// ---------- Background / lock-screen playback ----------
+// 1) Lock-screen controls + song metadata (Media Session API)
+let keepAliveCtx = null;
+function keepAlive() {
+  // Silent audio keeps the page's media session active on some mobile browsers
+  try {
+    if (!keepAliveCtx) {
+      keepAliveCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const o = keepAliveCtx.createOscillator(), g = keepAliveCtx.createGain();
+      g.gain.value = 0.0001; o.connect(g); g.connect(keepAliveCtx.destination); o.start();
+    } else if (keepAliveCtx.state === 'suspended') keepAliveCtx.resume();
+  } catch (e) {}
+}
+function updateMediaSession() {
+  if (!('mediaSession' in navigator) || !current) return;
+  try {
+    navigator.mediaSession.metadata = new MediaMetadata({
+      title: current.title,
+      artist: current.author,
+      album: 'Taj Player',
+      artwork: current.thumb ? [{ src: current.thumb, sizes: '320x180', type: 'image/jpeg' }] : [],
+    });
+  } catch (e) {}
+}
+if ('mediaSession' in navigator) {
+  try {
+    navigator.mediaSession.setActionHandler('play', () => player && player.playVideo());
+    navigator.mediaSession.setActionHandler('pause', () => player && player.pauseVideo());
+    navigator.mediaSession.setActionHandler('previoustrack', prev);
+    navigator.mediaSession.setActionHandler('nexttrack', next);
+  } catch (e) {}
+}
+
+// 2) PWA install (installed app keeps playing with the screen locked on Android)
+if ('serviceWorker' in navigator && location.protocol === 'http:') {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+
+// Seek bar
+const bar = document.getElementById('seekBar');
+function seekFromEvent(e) {
+  const r = bar.getBoundingClientRect();
+  const f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+  if (player && player.getDuration) player.seekTo(f * player.getDuration(), true);
+}
+bar.addEventListener('mousedown', e => { isSeeking = true; seekFromEvent(e); });
+window.addEventListener('mousemove', e => { if (isSeeking) seekFromEvent(e); });
+window.addEventListener('mouseup', () => isSeeking = false);
+
+setInterval(() => {
+  if (!playerReady || !player.getCurrentTime) return;
+  const d = player.getDuration(), c = player.getCurrentTime();
+  if (d > 0) {
+    const pct = (c / d) * 100;
+    document.getElementById('seekFill').style.width = pct + '%';
+    document.getElementById('seekKnob').style.left = pct + '%';
+    document.getElementById('tCur').textContent = fmt(c);
+  }
+}, 250);
+
+// Image fallback chain: ytimg → piped proxy → hide
+window.addEventListener('error', e => {
+  const el = e.target;
+  if (el && el.tagName === 'IMG') {
+    if (el.dataset.fb !== '1' && el.dataset.src2) { el.dataset.fb = '1'; el.src = el.dataset.src2; }
+    else el.style.opacity = '0';
+  }
+}, true);
+
+// Init
+renderTabs();
+renderQueue();
+goHome();
+
+// Restore queue from a previous session (no autoplay — press ▶ to resume)
+try {
+  const sv = JSON.parse(localStorage.getItem('fm_queue') || 'null');
+  if (sv && sv.queue && sv.queue.length) {
+    queue = sv.queue;
+    qIndex = Math.min(Math.max(0, sv.qIndex), queue.length - 1);
+    current = queue[qIndex];
+    document.getElementById('npT').textContent = current.title;
+    document.getElementById('npS').textContent = current.author + ' — press ▶ to resume';
+    renderQueue();
+  }
+} catch (e) {}
+</script>
+</body>
+</html>
