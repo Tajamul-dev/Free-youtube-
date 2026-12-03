@@ -13,9 +13,17 @@ self.addEventListener('activate', (e) => {
 // Network-first for the app shell (keeps updates fresh), cache fallback offline.
 self.addEventListener('fetch', (e) => {
   if (e.request.method !== 'GET') return;
+  const url = new URL(e.request.url);
+  if (url.origin !== self.location.origin) return;
   e.respondWith(
     fetch(e.request)
-      .then(r => { const cp = r.clone(); caches.open(CACHE).then(c => c.put(e.request, cp)); return r; })
+      .then(r => {
+        if (r && r.ok) {
+          const cp = r.clone();
+          caches.open(CACHE).then(c => c.put(e.request, cp));
+        }
+        return r;
+      })
       .catch(() => caches.match(e.request))
   );
 });

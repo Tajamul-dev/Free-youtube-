@@ -110,22 +110,24 @@
   .seek .bar .fill { position: absolute; inset: 0 auto 0 0; width: 0%; background: var(--red); border-radius: 2px; }
   .seek .bar .knob { position: absolute; top: 50%; width: 12px; height: 12px; border-radius: 50%; background: var(--red); transform: translate(-50%,-50%); opacity: 0; transition: opacity .1s; }
   .seek .bar:hover .knob { opacity: 1; }
-  .right { display: flex; align-items: center; gap: 10px; width: 280px; justify-content: flex-end; }
+  .right { display: flex; align-items: center; gap: 8px; flex-shrink: 0; justify-content: flex-end; }
 
   /* Sleep timer menu */
-  #sleepMenu {
+  #sleepMenu, #bgMenu {
     position: fixed; bottom: 84px; right: 16px; z-index: 40; display: none;
     background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 12px;
-    box-shadow: 0 8px 30px rgba(0,0,0,.6); width: 210px;
+    box-shadow: 0 8px 30px rgba(0,0,0,.6); width: 230px;
   }
-  #sleepMenu.open { display: block; }
-  #sleepMenu .opt { display: block; width: 100%; text-align: left; background: none; border: none; color: var(--text); padding: 8px 10px; border-radius: 8px; cursor: pointer; font-size: 13.5px; }
-  #sleepMenu .opt:hover { background: var(--panel-2); }
-  #sleepMenu .opt.on { color: var(--red); font-weight: 600; }
+  #sleepMenu.open, #bgMenu.open { display: block; }
+  #sleepMenu .opt, #bgMenu .opt { display: block; width: 100%; text-align: left; background: none; border: none; color: var(--text); padding: 8px 10px; border-radius: 8px; cursor: pointer; font-size: 13.5px; }
+  #sleepMenu .opt:hover, #bgMenu .opt:hover { background: var(--panel-2); }
+  #sleepMenu .opt.on, #bgMenu .opt.on { color: var(--red); font-weight: 600; }
+  #bgMenu .hint { font-size: 11.5px; color: var(--muted); padding: 6px 10px 2px; line-height: 1.4; }
   #sleepMenu .row2 { display: flex; gap: 6px; margin-top: 8px; }
   #sleepMenu input { flex: 1; min-width: 0; background: var(--panel-2); border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 7px 10px; font-size: 13px; outline: none; }
   .queue-btn { background: none; border: 1px solid var(--border); color: var(--text); border-radius: 8px; padding: 6px 10px; font-size: 12px; cursor: pointer; }
   .queue-btn:hover { border-color: var(--accent); }
+  .queue-btn.active { border-color: var(--red); color: var(--red); }
 
   /* Queue drawer */
   .drawer {
@@ -187,6 +189,14 @@
   <button class="opt" id="sleepCancel" style="color:var(--muted);">✕ Cancel timer</button>
 </div>
 
+<!-- Lock-screen / background play menu -->
+<div id="bgMenu">
+  <button class="opt on" id="toggleBgPlay">🔒 Lock-Screen Play: ON</button>
+  <button class="opt" id="toggleWakeLock">🔆 Keep Screen Awake: OFF</button>
+  <button class="opt" id="bgInstallBtn" style="display:none;">📲 Install App for Lock Play</button>
+  <div class="hint" id="bgHint">Keeps audio session &amp; lock-screen controls active when your phone locks.</div>
+</div>
+
 <!-- Player -->
 <div class="player">
   <div class="art" id="artBox" title="Click to show/hide video"></div>
@@ -208,6 +218,7 @@
     </div>
   </div>
   <div class="right">
+    <button class="queue-btn active" id="bgBtn" title="Lock-screen playback options">🔒 Lock Play</button>
     <button class="queue-btn" id="sleepBtn">⏱ Sleep</button>
     <button class="queue-btn" id="queueBtn">☰ Queue (<span id="qCount">0</span>)</button>
   </div>
@@ -279,6 +290,9 @@ let queue = [], qIndex = -1, current = null;
 let isSeeking = false;
 let stallCount = 0, mutedByPolicy = false, failCounts = {};
 let loadedId = null, pendingSeek = null, wasPlayingBeforeHide = false;
+let userPaused = false, bgRetryCount = 0, bgRetryTimer = null;
+let bgPlayEnabled = localStorage.getItem('fm_bg_play') !== '0';
+let wakeLockEnabled = false, wakeLockSentinel = null, deferredInstallPrompt = null;
 
 function saveQueue() {
   try {
@@ -340,11 +354,36 @@ setInterval(() => {
 function onState(e) {
   const S = YT.PlayerState;
   if (e.data === S.PLAYING) {
+    userPaused = false;
+    bgRetryCount = 0;
+    clearTimeout(bgRetryTimer);
     playBtn.textContent = '⏸'; setStatus('');
+    if (bgPlayEnabled) keepAlive();
+    setMediaPlaybackState('playing');
+    updateMediaPosition();
     if (pendingSeek != null) { try { player.seekTo(pendingSeek, true); } catch (err) {} pendingSeek = null; }
   }
-  else if (e.data === S.PAUSED) playBtn.textContent = '▶';
-  else if (e.data === S.ENDED) next();
+  else if (e.data === S.PAUSED) {
+    playBtn.textContent = '▶';
+    if (document.hidden && bgPlayEnabled && !userPaused && current && bgRetryCount < 6) {
+      // Browser/YouTube throttled playback on screen lock — keep session alive and re-trigger playback
+      bgRetryCount++;
+      keepAlive();
+      clearTimeout(bgRetryTimer);
+      bgRetryTimer = setTimeout(() => {
+        if (document.hidden && bgPlayEnabled && !userPaused && playerReady) {
+          try { player.playVideo(); } catch (err) {}
+        }
+      }, Math.min(1500, 150 * bgRetryCount));
+    } else {
+      setMediaPlaybackState('paused');
+      if (userPaused) stopKeepAlive();
+    }
+  }
+  else if (e.data === S.ENDED) {
+    userPaused = false;
+    next();
+  }
   if (e.data === S.PLAYING && player.getDuration) {
     document.getElementById('tDur').textContent = fmt(player.getDuration());
   }
@@ -352,6 +391,8 @@ function onState(e) {
 
 function playId(id) {
   loadedId = id;
+  userPaused = false;
+  bgRetryCount = 0;
   if (!playerReady) { pendingId = id; return; }
   player.loadVideoById(id);
 }
@@ -364,6 +405,8 @@ function fmt(s) {
 
 // ---------- Queue ----------
 function playNow(song) {
+  userPaused = false;
+  if (bgPlayEnabled) keepAlive();
   if (qIndex >= 0 && queue[qIndex] && queue[qIndex].id === song.id) { playId(song.id); return; }
   queue.splice(qIndex + 1, 0, song);
   qIndex++;
@@ -492,7 +535,7 @@ function showPasteBox() {
 
 function pastePlay(v) {
   const m = (v || '').match(/[?&]v=([\w-]{11})/) || v.match(/youtu\.be\/([\w-]{11})/) || v.match(/^([\w-]{11})$/);
-  if (!m) { alert('No video ID found.'); return; }
+  if (!m) { setStatus('⚠ No video ID found in that YouTube link.'); return; }
   const id = m[1];
   const song = { id, title: 'YouTube video ' + id, author: 'Pasted link', thumb: 'https://i.ytimg.com/vi/' + id + ('/m' + 'qdefault.jpg'), dur: 0 };
   playNow(song);
@@ -521,14 +564,14 @@ document.getElementById('content').addEventListener('click', e => {
   const add = e.target.closest('.add');
   if (add) { const s = lastView[+add.dataset.i]; queue.push(s); renderQueue(); return; }
   const rm = e.target.closest('.rm');
-  if (rm) { const i = +rm.dataset.i; if (i === qIndex) { player?.pauseVideo?.(); queue.splice(i, 1); qIndex = Math.min(qIndex, queue.length - 1); renderQueue(); } else { queue.splice(i, 1); if (i < qIndex) qIndex--; renderQueue(); } return; }
+  if (rm) { const i = +rm.dataset.i; if (i === qIndex) { userPaused = true; stopKeepAlive(); player?.pauseVideo?.(); queue.splice(i, 1); qIndex = Math.min(qIndex, queue.length - 1); renderQueue(); } else { queue.splice(i, 1); if (i < qIndex) qIndex--; renderQueue(); } return; }
   const row = e.target.closest('.row, .tile');
   if (row) playNow(lastView[+row.dataset.i]);
 });
 
 document.getElementById('queueList').addEventListener('click', e => {
   const rm = e.target.closest('.rm');
-  if (rm) { const i = +rm.dataset.i; if (i === qIndex) { player?.pauseVideo?.(); queue.splice(i, 1); qIndex = Math.min(qIndex, queue.length - 1); renderQueue(); } else { queue.splice(i, 1); if (i < qIndex) qIndex--; renderQueue(); } return; }
+  if (rm) { const i = +rm.dataset.i; if (i === qIndex) { userPaused = true; stopKeepAlive(); player?.pauseVideo?.(); queue.splice(i, 1); qIndex = Math.min(qIndex, queue.length - 1); renderQueue(); } else { queue.splice(i, 1); if (i < qIndex) qIndex--; renderQueue(); } return; }
   const row = e.target.closest('.row');
   if (row) { qIndex = +row.dataset.i; loadCurrent(); }
 });
@@ -537,10 +580,19 @@ playBtn.onclick = () => {
   if (mutedByPolicy) { player.unMute(); player.setVolume(100); mutedByPolicy = false; }
   if (!current) { if (lastView.length) playNow(lastView[0]); return; }
   if (loadedId !== current.id) {
+    if (bgPlayEnabled) keepAlive();
     if (pendingSeek != null) { playId(current.id); return; } // position restored by onState
     playId(current.id); return;
   }
-  player.getPlayerState() === YT.PlayerState.PLAYING ? player.pauseVideo() : player.playVideo();
+  if (player.getPlayerState() === YT.PlayerState.PLAYING) {
+    userPaused = true;
+    stopKeepAlive();
+    player.pauseVideo();
+  } else {
+    userPaused = false;
+    if (bgPlayEnabled) keepAlive();
+    player.playVideo();
+  }
 };
 document.getElementById('nextBtn').onclick = next;
 document.getElementById('prevBtn').onclick = prev;
@@ -574,6 +626,8 @@ function setSleep(mins) {
     const left = sleepUntil - Date.now();
     if (left <= 0) {
       clearInterval(sleepTick); sleepTick = null; sleepUntil = 0;
+      userPaused = true;
+      stopKeepAlive();
       if (player && playerReady) player.pauseVideo();
       sleepBtn.textContent = '⏱ Sleep';
       setStatus('😴 Sleep timer ended — playback paused.');
@@ -588,7 +642,7 @@ function clearSleep() {
   sleepBtn.textContent = '⏱ Sleep';
   sleepMenu.querySelectorAll('.opt.on').forEach(o => o.classList.remove('on'));
 }
-sleepBtn.addEventListener('click', () => sleepMenu.classList.toggle('open'));
+sleepBtn.addEventListener('click', () => { bgMenu.classList.remove('open'); sleepMenu.classList.toggle('open'); });
 sleepMenu.querySelectorAll('.opt[data-min]').forEach(b => b.addEventListener('click', () => {
   sleepMenu.querySelectorAll('.opt.on').forEach(o => o.classList.remove('on'));
   b.classList.add('on');
@@ -599,13 +653,113 @@ document.getElementById('sleepSet').addEventListener('click', () => {
   if (v > 0) setSleep(v);
 });
 document.getElementById('sleepCancel').addEventListener('click', () => { clearSleep(); sleepMenu.classList.remove('open'); });
-document.addEventListener('click', e => { if (!sleepMenu.contains(e.target) && e.target !== sleepBtn) sleepMenu.classList.remove('open'); });
+
+// ---------- Lock-screen / background playback ----------
+const bgMenu = document.getElementById('bgMenu');
+const bgBtn = document.getElementById('bgBtn');
+const toggleBgPlay = document.getElementById('toggleBgPlay');
+const toggleWakeLock = document.getElementById('toggleWakeLock');
+const bgInstallBtn = document.getElementById('bgInstallBtn');
+
+function refreshBgUI() {
+  bgBtn.classList.toggle('active', bgPlayEnabled || wakeLockEnabled);
+  bgBtn.textContent = wakeLockEnabled ? '🔆 Awake' : (bgPlayEnabled ? '🔒 Lock Play' : '🔓 Lock Off');
+  toggleBgPlay.classList.toggle('on', bgPlayEnabled);
+  toggleBgPlay.textContent = '🔒 Lock-Screen Play: ' + (bgPlayEnabled ? 'ON' : 'OFF');
+  toggleWakeLock.classList.toggle('on', wakeLockEnabled);
+  toggleWakeLock.textContent = '🔆 Keep Screen Awake: ' + (wakeLockEnabled ? 'ON' : 'OFF');
+}
+
+async function requestWakeLock() {
+  if (!('wakeLock' in navigator)) {
+    setStatus('⚠ Keep Screen Awake is not supported in this browser.');
+    wakeLockEnabled = false;
+    refreshBgUI();
+    return;
+  }
+  try {
+    wakeLockSentinel = await navigator.wakeLock.request('screen');
+    wakeLockSentinel.addEventListener('release', () => {
+      wakeLockSentinel = null;
+    });
+  } catch (e) {
+    wakeLockEnabled = false;
+    refreshBgUI();
+  }
+}
+
+function releaseWakeLock() {
+  if (wakeLockSentinel) {
+    try { wakeLockSentinel.release(); } catch (e) {}
+    wakeLockSentinel = null;
+  }
+}
+
+bgBtn.addEventListener('click', () => { sleepMenu.classList.remove('open'); bgMenu.classList.toggle('open'); });
+toggleBgPlay.addEventListener('click', () => {
+  bgPlayEnabled = !bgPlayEnabled;
+  localStorage.setItem('fm_bg_play', bgPlayEnabled ? '1' : '0');
+  if (bgPlayEnabled && playerReady && player.getPlayerState && player.getPlayerState() === 1) keepAlive();
+  if (!bgPlayEnabled) stopKeepAlive();
+  refreshBgUI();
+});
+toggleWakeLock.addEventListener('click', async () => {
+  wakeLockEnabled = !wakeLockEnabled;
+  if (wakeLockEnabled) await requestWakeLock();
+  else releaseWakeLock();
+  refreshBgUI();
+});
+bgInstallBtn.addEventListener('click', async () => {
+  if (!deferredInstallPrompt) return;
+  deferredInstallPrompt.prompt();
+  await deferredInstallPrompt.userChoice;
+  deferredInstallPrompt = null;
+  bgInstallBtn.style.display = 'none';
+});
+
+document.addEventListener('click', e => {
+  if (!sleepMenu.contains(e.target) && e.target !== sleepBtn) sleepMenu.classList.remove('open');
+  if (!bgMenu.contains(e.target) && e.target !== bgBtn) bgMenu.classList.remove('open');
+});
+refreshBgUI();
 
 // ---------- Background / lock-screen playback ----------
-// 1) Lock-screen controls + song metadata (Media Session API)
+// 1) Real silent <audio> anchor + Web Audio fallback keeps OS media session active when locked
 let keepAliveCtx = null;
+let keepAliveAudio = null;
+
+function createSilentWavUrl() {
+  const sampleRate = 8000, numSamples = 8000;
+  const buf = new ArrayBuffer(44 + numSamples * 2);
+  const v = new DataView(buf);
+  const w = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + numSamples * 2, true);
+  w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true);
+  v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, sampleRate, true); v.setUint32(28, sampleRate * 2, true);
+  v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  w(36, 'data'); v.setUint32(40, numSamples * 2, true);
+  return URL.createObjectURL(new Blob([buf], { type: 'audio/wav' }));
+}
+
+function ensureKeepAliveAudio() {
+  if (!keepAliveAudio) {
+    keepAliveAudio = document.createElement('audio');
+    keepAliveAudio.src = createSilentWavUrl();
+    keepAliveAudio.loop = true;
+    keepAliveAudio.setAttribute('playsinline', '');
+    keepAliveAudio.preload = 'auto';
+    keepAliveAudio.volume = 0.001;
+  }
+  return keepAliveAudio;
+}
+
 function keepAlive() {
-  // Silent audio keeps the page's media session active on some mobile browsers
+  if (!bgPlayEnabled) return;
+  try {
+    const a = ensureKeepAliveAudio();
+    if (a.paused) a.play().catch(() => {});
+  } catch (e) {}
   try {
     if (!keepAliveCtx) {
       keepAliveCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -614,30 +768,102 @@ function keepAlive() {
     } else if (keepAliveCtx.state === 'suspended') keepAliveCtx.resume();
   } catch (e) {}
 }
+
+function stopKeepAlive() {
+  try { if (keepAliveAudio && !keepAliveAudio.paused) keepAliveAudio.pause(); } catch (e) {}
+}
+
+function setMediaPlaybackState(state) {
+  if (!('mediaSession' in navigator)) return;
+  try { navigator.mediaSession.playbackState = state; } catch (e) {}
+}
+
+function updateMediaPosition() {
+  if (!('mediaSession' in navigator) || !navigator.mediaSession.setPositionState || !playerReady || !player.getDuration) return;
+  try {
+    const duration = player.getDuration();
+    const position = player.getCurrentTime();
+    if (duration > 0 && Number.isFinite(duration) && Number.isFinite(position)) {
+      navigator.mediaSession.setPositionState({
+        duration,
+        playbackRate: 1,
+        position: Math.min(duration, Math.max(0, position)),
+      });
+    }
+  } catch (e) {}
+}
+
 function updateMediaSession() {
   if (!('mediaSession' in navigator) || !current) return;
   try {
+    const art = [];
+    if (current.id && current.id.length === 11) {
+      art.push(
+        { src: 'https://i.ytimg.com/vi/' + current.id + '/default.jpg', sizes: '120x90', type: 'image/jpeg' },
+        { src: 'https://i.ytimg.com/vi/' + current.id + '/mqdefault.jpg', sizes: '320x180', type: 'image/jpeg' },
+        { src: 'https://i.ytimg.com/vi/' + current.id + '/hqdefault.jpg', sizes: '480x360', type: 'image/jpeg' }
+      );
+    } else if (current.thumb) {
+      art.push({ src: current.thumb, sizes: '320x180', type: 'image/jpeg' });
+    }
     navigator.mediaSession.metadata = new MediaMetadata({
       title: current.title,
       artist: current.author,
       album: 'Taj Player',
-      artwork: current.thumb ? [{ src: current.thumb, sizes: '320x180', type: 'image/jpeg' }] : [],
+      artwork: art,
     });
   } catch (e) {}
 }
+
 if ('mediaSession' in navigator) {
-  try {
-    navigator.mediaSession.setActionHandler('play', () => player && player.playVideo());
-    navigator.mediaSession.setActionHandler('pause', () => player && player.pauseVideo());
-    navigator.mediaSession.setActionHandler('previoustrack', prev);
-    navigator.mediaSession.setActionHandler('nexttrack', next);
-  } catch (e) {}
+  const safeSet = (action, fn) => { try { navigator.mediaSession.setActionHandler(action, fn); } catch (e) {} };
+  safeSet('play', () => {
+    userPaused = false;
+    if (bgPlayEnabled) keepAlive();
+    if (player && playerReady) player.playVideo();
+    setMediaPlaybackState('playing');
+  });
+  safeSet('pause', () => {
+    userPaused = true;
+    stopKeepAlive();
+    if (player && playerReady) player.pauseVideo();
+    setMediaPlaybackState('paused');
+  });
+  safeSet('previoustrack', prev);
+  safeSet('nexttrack', next);
+  safeSet('seekto', (details) => {
+    if (player && playerReady && details.seekTime != null) {
+      player.seekTo(details.seekTime, true);
+      updateMediaPosition();
+    }
+  });
+  safeSet('seekbackward', (details) => {
+    if (player && playerReady && player.getCurrentTime) {
+      player.seekTo(Math.max(0, player.getCurrentTime() - (details.seekOffset || 10)), true);
+      updateMediaPosition();
+    }
+  });
+  safeSet('seekforward', (details) => {
+    if (player && playerReady && player.getCurrentTime) {
+      const d = player.getDuration ? player.getDuration() : 1e9;
+      player.seekTo(Math.min(d, player.getCurrentTime() + (details.seekOffset || 10)), true);
+      updateMediaPosition();
+    }
+  });
 }
 
 // 2) PWA install (installed app keeps playing with the screen locked on Android)
-if ('serviceWorker' in navigator && location.protocol === 'http:') {
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  deferredInstallPrompt = e;
+  bgInstallBtn.style.display = 'block';
+  const installHowBtn = document.getElementById('installHow');
+  if (installHowBtn) installHowBtn.textContent = 'Install';
+});
 
 // Install banner for phones that are running it as a plain tab
 (function () {
@@ -652,10 +878,17 @@ if ('serviceWorker' in navigator && location.protocol === 'http:') {
     bar.classList.add('show');
   }
   document.getElementById('installX').onclick = () => { bar.classList.remove('show'); localStorage.setItem('fm_install_dismiss', '1'); };
-  document.getElementById('installHow').onclick = () => {
-    alert(isIOS
-      ? 'iPhone/iPad:\n1. Safari → Share button\n2. “Add to Home Screen”\n3. Open from the home screen icon — you get lock-screen play/pause/next controls.\n\nNote: Apple pauses web audio the moment the screen locks — that is an iOS limitation. Tap play on the lock screen to resume; Taj Player auto-resumes when you unlock.'
-      : 'Android:\n1. Open the ⋮ menu in Chrome\n2. “Install app” / “Add to Home screen”\n3. Launch from the home screen — music keeps playing with the screen off/locked, with lock-screen controls.');
+  document.getElementById('installHow').onclick = async () => {
+    if (deferredInstallPrompt) {
+      deferredInstallPrompt.prompt();
+      const choice = await deferredInstallPrompt.userChoice;
+      deferredInstallPrompt = null;
+      if (choice.outcome === 'accepted') bar.classList.remove('show');
+      return;
+    }
+    setStatus(isIOS
+      ? '📲 iPhone: Tap Safari Share → “Add to Home Screen” for lock-screen controls (or enable 🔆 Keep Screen Awake in Lock Play).'
+      : '📲 Android: Open Chrome ⋮ menu → “Install app” / “Add to Home screen” so music keeps playing with screen locked.');
   };
 })();
 
@@ -670,6 +903,7 @@ bar.addEventListener('mousedown', e => { isSeeking = true; seekFromEvent(e); });
 window.addEventListener('mousemove', e => { if (isSeeking) seekFromEvent(e); });
 window.addEventListener('mouseup', () => isSeeking = false);
 
+let lastPosSync = 0;
 setInterval(() => {
   if (!playerReady || !player.getCurrentTime) return;
   const d = player.getDuration(), c = player.getCurrentTime();
@@ -678,6 +912,11 @@ setInterval(() => {
     document.getElementById('seekFill').style.width = pct + '%';
     document.getElementById('seekKnob').style.left = pct + '%';
     document.getElementById('tCur').textContent = fmt(c);
+    const now = Date.now();
+    if (now - lastPosSync > 1000 && player.getPlayerState && player.getPlayerState() === 1) {
+      lastPosSync = now;
+      updateMediaPosition();
+    }
   }
 }, 250);
 
@@ -709,15 +948,26 @@ try {
   }
 } catch (e) {}
 
-// Auto-resume after phone lock / app switch: browsers pause audio when hidden;
-// the moment the page is visible again we resume automatically.
+// Auto-resume on lock / backgrounding and on unlock:
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
-    wasPlayingBeforeHide = playerReady && !!current && player.getPlayerState() === 1;
+    wasPlayingBeforeHide = playerReady && !!current && !userPaused && player.getPlayerState() === 1;
     saveQueue();
-  } else if (wasPlayingBeforeHide && playerReady && player.getPlayerState() === 2) {
-    player.playVideo();
-    wasPlayingBeforeHide = false;
+    if (wasPlayingBeforeHide && bgPlayEnabled) {
+      keepAlive();
+      setTimeout(() => {
+        if (document.hidden && bgPlayEnabled && !userPaused && playerReady && player.getPlayerState() === 2) {
+          try { player.playVideo(); } catch (e) {}
+        }
+      }, 200);
+    }
+  } else {
+    if (wakeLockEnabled && !wakeLockSentinel) requestWakeLock();
+    if (wasPlayingBeforeHide && !userPaused && playerReady && player.getPlayerState() === 2) {
+      if (bgPlayEnabled) keepAlive();
+      player.playVideo();
+      wasPlayingBeforeHide = false;
+    }
   }
 });
 window.addEventListener('pagehide', saveQueue);
